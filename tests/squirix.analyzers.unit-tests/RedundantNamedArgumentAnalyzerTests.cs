@@ -9,6 +9,58 @@ namespace Squirix.Analyzers.UnitTests;
 
 public sealed class RedundantNamedArgumentAnalyzerTests
 {
+    [Test]
+    public async Task FlagsNamesAfterConditionalAccess(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              #nullable enable
+                              class C
+                              {
+                                  C? Next { get; }
+
+                                  C GetNext() => this;
+
+                                  void Foo(int value) { }
+
+                                  void M(C? receiver)
+                                  {
+                                      receiver?.Foo(value: 1);
+                                      receiver?.GetNext().Foo(value: 2);
+                                      receiver?.Next?.Foo(value: 3);
+                                  }
+                              }
+                              """;
+
+        var diagnostics = await AnalyzerRunner.RunAsync(new RedundantNamedArgumentAnalyzer(), source, cancellationToken);
+
+        _ = await Assert.That(diagnostics.Length).IsEqualTo(3);
+        foreach (var diagnostic in diagnostics)
+        {
+            _ = await Assert.That(diagnostic.Id).IsEqualTo(RuleId);
+            _ = await Assert.That(source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)).IsEqualTo("value:");
+        }
+    }
+
+    [Test]
+    public async Task KeepsNameForConditionalOverload(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              #nullable enable
+                              class C
+                              {
+                                  void Foo(int number) { }
+
+                                  void Foo(long value) { }
+
+                                  void M(C? receiver) => receiver?.Foo(value: 1);
+                              }
+                              """;
+
+        var diagnostics = await AnalyzerRunner.RunAsync(new RedundantNamedArgumentAnalyzer(), source, cancellationToken);
+
+        _ = await Assert.That(diagnostics).IsEmpty();
+    }
+
     private const string RuleId = "SQR0009";
 
     [Test]

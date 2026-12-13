@@ -1,5 +1,10 @@
+using System;
+using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Squirix.Analyzers.UnitTests.Support;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
@@ -9,6 +14,91 @@ namespace Squirix.Analyzers.UnitTests;
 
 public sealed class PreferEqualityOperatorCodeFixTests
 {
+    [Test]
+    public async Task KeepsRecordWithCustomEquals(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              #nullable enable
+                              record R
+                              {
+                                  public virtual bool Equals(R? other) =>
+                                      ReferenceEquals(other, null) ? throw new System.InvalidOperationException() : true;
+
+                                  public override int GetHashCode() => 0;
+                              }
+
+                              class C
+                              {
+                                  static bool IsNull(R? value) => value is null;
+
+                                  static bool IsNotNull(R? value) => value is not null;
+
+                                  public static bool Check() => !IsNull(new R()) && IsNotNull(new R()) && IsNull(null) && !IsNotNull(null);
+                              }
+                              """;
+
+        var fixedSource = await FixAsync(source, cancellationToken);
+
+        _ = await Assert.That(fixedSource).IsEqualTo(source);
+        _ = await Assert.That(RunNullChecks(source, cancellationToken)).IsTrue();
+        _ = await Assert.That(RunNullChecks(fixedSource, cancellationToken)).IsTrue();
+    }
+
+    [Test]
+    public async Task KeepsNullableWithCustomEquality(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              struct S
+                              {
+                                  public static bool operator ==(S? left, S? right) => true;
+
+                                  public static bool operator !=(S? left, S? right) => false;
+
+                                  public override bool Equals(object other) => false;
+
+                                  public override int GetHashCode() => 0;
+                              }
+
+                              class C
+                              {
+                                  static bool IsNull(S? value) => value is null;
+
+                                  static bool IsNotNull(S? value) => value is not null;
+
+                                  public static bool Check() => !IsNull(new S()) && IsNotNull(new S()) && IsNull(null) && !IsNotNull(null);
+                              }
+                              """;
+
+        var fixedSource = await FixAsync(source, cancellationToken);
+
+        _ = await Assert.That(fixedSource).IsEqualTo(source);
+        _ = await Assert.That(RunNullChecks(source, cancellationToken)).IsTrue();
+        _ = await Assert.That(RunNullChecks(fixedSource, cancellationToken)).IsTrue();
+    }
+
+    [Test]
+    public async Task PreservesBehaviorForBuiltInChecks(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              #nullable enable
+                              class C
+                              {
+                                  static bool IsNull(int? value) => value is null;
+
+                                  static bool IsNotNull(string? value) => value is not null;
+
+                                  public static bool Check() => IsNull(null) && !IsNull(0) && IsNotNull("") && !IsNotNull(null);
+                              }
+                              """;
+
+        var fixedSource = await FixAsync(source, cancellationToken);
+
+        _ = await Assert.That(fixedSource).Contains("value == null");
+        _ = await Assert.That(fixedSource).Contains("value != null");
+        _ = await Assert.That(RunNullChecks(source, cancellationToken)).IsTrue();
+        _ = await Assert.That(RunNullChecks(fixedSource, cancellationToken)).IsTrue();
+    }
+
     [Test]
     public async Task FixAllRewritesBothForms(CancellationToken cancellationToken)
     {
@@ -245,4 +335,16 @@ public sealed class PreferEqualityOperatorCodeFixTests
 
     private static Task<string> FixAsync(string source, CancellationToken cancellationToken) =>
         CodeFixRunner.ApplyAsync(new PreferEqualityOperatorAnalyzer(), new PreferEqualityOperatorCodeFixProvider(), source, cancellationToken);
+
+    private static bool RunNullChecks(string source, CancellationToken cancellationToken)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, cancellationToken: cancellationToken);
+        var compilation = CSharpCompilation.Create("NullChecks", [tree], AnalyzerRunner.RuntimeReferences,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image, cancellationToken: cancellationToken);
+        return result.Success
+            ? Assembly.Load(image.ToArray()).GetType("C")?.GetMethod("Check")?.Invoke(null, null) is true
+            : throw new InvalidOperationException(string.Join(Environment.NewLine, result.Diagnostics));
+    }
 }

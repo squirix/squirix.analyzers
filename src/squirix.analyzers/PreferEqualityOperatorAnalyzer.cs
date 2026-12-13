@@ -80,85 +80,36 @@ public sealed class PreferEqualityOperatorAnalyzer : DiagnosticAnalyzer
     private static bool CanUseEqualityOperator(in SyntaxNodeAnalysisContext context, ExpressionSyntax expression)
     {
         var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
-        // Interfaces accept '== null': no user-defined operator is visible through an interface static type,
-        // so overload resolution always picks the built-in reference equality, exactly matching 'is null'.
-        // Only 'object' (no sharper type available) and 'dynamic' (runtime binding) stay excluded.
-        // Unconstrained (or reference-constrained) type parameters accept '== null'; value-type-constrained
-        // ones do not, since the comparison would always be false.
         return type != null
             && (type.TypeKind == TypeKind.TypeParameter
                 ? !type.IsValueType
                 : type.SpecialType != SpecialType.System_Object && type.TypeKind != TypeKind.Dynamic);
     }
 
-    /// <summary>
-    /// Returns whether an interface constraint, or an interface it inherits, declares a static abstract or virtual equality operator.
-    /// For a type parameter with such a constraint, '==' binds to the operator of the type argument.
-    /// </summary>
-    private static bool DeclaresInterfaceEqualityOperator(ITypeSymbol constraint)
+    private static bool HasEqualityConstraint(ITypeParameterSymbol parameter)
     {
-        if (constraint.TypeKind != TypeKind.Interface)
-            return false;
-
-        if (HasEqualityOperatorMembers(constraint))
-            return true;
-
-        foreach (var inherited in constraint.AllInterfaces)
+        foreach (var constraint in parameter.ConstraintTypes)
         {
-            if (HasEqualityOperatorMembers(inherited))
+            if (constraint is ITypeParameterSymbol other && HasEqualityConstraint(other))
                 return true;
-        }
 
-        return false;
-    }
+            if (constraint.TypeKind != TypeKind.Interface)
+                continue;
 
-    private static bool HasEqualityOperatorMembers(ITypeSymbol type)
-    {
-        if (type is not INamedTypeSymbol named)
-            return false;
-
-        foreach (var member in named.GetMembers())
-        {
-            if (member is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator, IsStatic: true, Name: "op_Equality" or "op_Inequality" })
+            if (DeclaresEquality(constraint))
                 return true;
-        }
 
-        return false;
-    }
-
-    private static bool HasUserDefinedEqualityOperator(ITypeSymbol type)
-    {
-        if (type is ITypeParameterSymbol typeParameter)
-        {
-            foreach (var constraint in typeParameter.ConstraintTypes)
+            foreach (var inherited in constraint.AllInterfaces)
             {
-                if (HasUserDefinedEqualityOperator(constraint) || DeclaresInterfaceEqualityOperator(constraint))
+                if (DeclaresEquality(inherited))
                     return true;
             }
-
-            return false;
-        }
-
-        var current = type;
-        while (current != null && current.SpecialType != SpecialType.System_Object && current.TypeKind != TypeKind.Interface)
-        {
-            // System.String declares '==' / '!=' in the runtime, but their null behavior is
-            // equivalent to the built-in null pattern, so they never block SQR0012.
-            if (current.SpecialType == SpecialType.System_String)
-                return false;
-
-            // Record types synthesize 'operator =='/ '!=' that still delegate null checks to
-            // object.ReferenceEquals, so 'x == null' and 'x is null' are equivalent for records.
-            if (current.IsRecord)
-                return false;
-
-            if (HasEqualityOperatorMembers(current))
-                return true;
-
-            current = current.BaseType;
         }
 
         return false;
+
+        static bool DeclaresEquality(ITypeSymbol type) =>
+            type.GetMembers("op_Equality").Length > 0 || type.GetMembers("op_Inequality").Length > 0;
     }
 
     private static bool IsBuiltInValueEqualityType(SpecialType specialType) =>
@@ -230,7 +181,7 @@ public sealed class PreferEqualityOperatorAnalyzer : DiagnosticAnalyzer
             if (!CanUseEqualityOperator(context, isPattern.Expression))
                 return;
 
-            if (!ResolvesToBuiltInNullOperator(context, isPattern.Expression))
+            if (!ResolvesToBuiltInNullOperator(context, isPattern, negated))
                 return;
 
             context.ReportDiagnostic(Diagnostic.Create(NullCheckRule, pattern.GetLocation(), negated ? "!=" : "==", negated ? "is not null" : "is null"));
@@ -256,14 +207,23 @@ public sealed class PreferEqualityOperatorAnalyzer : DiagnosticAnalyzer
         context.ReportDiagnostic(Diagnostic.Create(rule, pattern.GetLocation()));
     }
 
-    private static bool ResolvesToBuiltInNullOperator(in SyntaxNodeAnalysisContext context, ExpressionSyntax expression)
+    private static bool ResolvesToBuiltInNullOperator(in SyntaxNodeAnalysisContext context, IsPatternExpressionSyntax pattern, bool negated)
     {
-        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
-        return type != null
-            && type.TypeKind is not (TypeKind.Error or TypeKind.Unknown)
-            && !HasUserDefinedEqualityOperator(type)
-            && (type.TypeKind == TypeKind.TypeParameter
-                ? !type.IsValueType
-                : type.IsReferenceType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T);
+        var expression = pattern.Expression;
+        var operandType = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
+        if (operandType == null || operandType.TypeKind == TypeKind.Error)
+            return false;
+
+        // Keep checks with static interface operators in the constraint chain, even when speculative binding selects reference equality.
+        if (operandType is ITypeParameterSymbol parameter && HasEqualityConstraint(parameter))
+            return false;
+
+        var comparison = SyntaxFactory.BinaryExpression(negated ? SyntaxKind.NotEqualsExpression : SyntaxKind.EqualsExpression,
+            expression, SyntaxFactory.LiteralExpression(SyntaxKind.NullLiteralExpression));
+        var symbol = context.SemanticModel.GetSpeculativeSymbolInfo(pattern.SpanStart, comparison, SpeculativeBindingOption.BindAsExpression).Symbol;
+
+        return symbol is IMethodSymbol { Parameters.Length: 2 } method
+            && (method.MethodKind == MethodKind.BuiltinOperator || method.ContainingType.SpecialType == SpecialType.System_String)
+            && !context.SemanticModel.ClassifyConversion(expression, method.Parameters[0].Type).IsUserDefined;
     }
 }

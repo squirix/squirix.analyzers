@@ -185,9 +185,11 @@ public sealed class RedundantDefaultArgumentAnalyzer : DiagnosticAnalyzer
 
     private static bool ArgumentEqualsDefault(in SyntaxNodeAnalysisContext context, ExpressionSyntax expression, IParameterSymbol parameter, object? defaultValue)
     {
-        // 'default' / 'default(T)' equals the parameter default only when the parameter
-        // default itself is the default value of the parameter type (e.g. null for
-        // reference types, 0 for int). 'M(default)' with 'void M(int x = 5)' must not flag.
+        // Converting default(T) can change its value, e.g. boxing default(int) to object.
+        if (expression.IsKind(SyntaxKind.DefaultExpression)
+            && !SymbolEqualityComparer.Default.Equals(context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type, parameter.Type))
+            return false;
+
         if (expression.IsKind(SyntaxKind.DefaultLiteralExpression) || expression.IsKind(SyntaxKind.DefaultExpression))
             return IsDefaultValueOfParameterType(defaultValue, parameter.Type);
 
@@ -314,73 +316,7 @@ public sealed class RedundantDefaultArgumentAnalyzer : DiagnosticAnalyzer
             rewrittenArgs = rewrittenArgs.RemoveAt(argumentIndex);
 
         var rewrittenList = argumentList.WithArguments(rewrittenArgs);
-        var rewrittenCall = WithoutConditionalAccess(context.Node, withArgumentList(context.Node, rewrittenList));
-        var speculative = context.SemanticModel.GetSpeculativeSymbolInfo(context.Node.SpanStart, rewrittenCall, SpeculativeBindingOption.BindAsExpression);
-
-        // The same method with the same type arguments: without an argument, inference may pick other ones.
-        return speculative.Symbol is IMethodSymbol speculativeMethod && SymbolEqualityComparer.Default.Equals(speculativeMethod, method);
-    }
-
-    /// <summary>
-    /// Returns the <c language="csharp">.Name</c> or <c language="csharp">[index]</c> a call chain starts from when it
-    /// continues a conditional access, as in the <c language="csharp">.Foo</c> of <c language="csharp">c?.Foo(1)</c>.
-    /// </summary>
-    private static ExpressionSyntax? GetLeadingBinding(ExpressionSyntax? expression)
-    {
-        while (true)
-        {
-            switch (expression)
-            {
-                case MemberBindingExpressionSyntax or ElementBindingExpressionSyntax:
-                    return expression;
-                case InvocationExpressionSyntax invocation:
-                    expression = invocation.Expression;
-                    break;
-                case MemberAccessExpressionSyntax access:
-                    expression = access.Expression;
-                    break;
-                case ElementAccessExpressionSyntax element:
-                    expression = element.Expression;
-                    break;
-                case ParenthesizedExpressionSyntax parenthesized:
-                    expression = parenthesized.Expression;
-                    break;
-                case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppression:
-                    expression = suppression.Operand;
-                    break;
-                default:
-                    return null;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Rewrites a call that follows <c language="csharp">?.</c> into a plain one on the same receiver, as in
-    /// <c language="csharp">c?.Foo(1)</c> to <c language="csharp">(c).Foo(1)</c>: a call cut out of its conditional access
-    /// cannot be bound on its own. A call that follows no <c language="csharp">?.</c> is returned as it is.
-    /// </summary>
-    private static ExpressionSyntax WithoutConditionalAccess(SyntaxNode original, ExpressionSyntax call)
-    {
-        var anchor = original;
-        for (var parent = original.Parent; parent != null; parent = parent.Parent)
-        {
-            if (parent is not ConditionalAccessExpressionSyntax conditional || !conditional.WhenNotNull.Span.Contains(anchor.Span))
-                continue;
-
-            var binding = GetLeadingBinding(call);
-            if (binding == null)
-                break;
-
-            var receiver = SyntaxFactory.ParenthesizedExpression(conditional.Expression.WithoutTrivia());
-            ExpressionSyntax access = binding is MemberBindingExpressionSyntax member
-                ? SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, receiver, member.Name)
-                : SyntaxFactory.ElementAccessExpression(receiver, ((ElementBindingExpressionSyntax)binding).ArgumentList);
-
-            call = call.ReplaceNode(binding, access);
-            anchor = conditional;
-        }
-
-        return call;
+        return ArgumentCallBinding.RemainsBoundToMethod(context.SemanticModel, context.Node, withArgumentList(context.Node, rewrittenList), method);
     }
 
     private static bool TrailingDefaultsCanBeOmitted(ArgumentListSyntax argumentList, int[] argumentToParameter, ImmutableArray<IParameterSymbol> parameters, int startIndex,

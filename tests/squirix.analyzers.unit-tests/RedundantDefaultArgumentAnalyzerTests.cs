@@ -9,6 +9,29 @@ namespace Squirix.Analyzers.UnitTests;
 
 public sealed class RedundantDefaultArgumentAnalyzerTests
 {
+    [Test]
+    public async Task AllowsTypedDefaultsThatBecomeNonNull(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              #nullable enable
+                              class C
+                              {
+                                  void Nullable(int? value = null) { }
+                                  void Boxed(object? value = null) { }
+
+                                  void M()
+                                  {
+                                      Nullable(default(int));
+                                      Boxed(value: default(int));
+                                  }
+                              }
+                              """;
+
+        var diagnostics = await AnalyzerRunner.RunAsync(new RedundantDefaultArgumentAnalyzer(), source, cancellationToken);
+
+        _ = await Assert.That(diagnostics).IsEmpty();
+    }
+
     private const string RuleId = "SQR0011";
 
     [Test]

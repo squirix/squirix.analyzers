@@ -178,10 +178,13 @@ jobs:
                     # Every assembly of the folder, as NuGet hands them to the compiler: the code fix assembly must not stop the analyzer from loading.
                     if (-not (Test-Path analyzer/analyzers/dotnet/cs/squirix.analyzers.codefixes.dll)) { throw 'The package does not carry the code fix assembly.' }
                     $analyzers = Get-ChildItem analyzer/analyzers/dotnet/cs/*.dll | ForEach-Object { "-analyzer:$($_.FullName)" }
-                    $output = & toolset/tasks/net472/csc.exe -nologo -target:library -out:artifacts/sample.dll @analyzers tests/squirix.analyzers.framework-compiler/Sample.cs 2>&1 | Out-String
+                    $samplePath = 'tests/squirix.analyzers.framework-compiler'
+                    $output = & toolset/tasks/net472/csc.exe -nologo -target:library -out:artifacts/sample.dll @analyzers "-analyzerconfig:$samplePath/Sample.globalconfig" "$samplePath/Sample.cs" 2>&1 | Out-String
                     Write-Host $output
+                    if ($LASTEXITCODE -ne 0) { throw 'The .NET Framework-hosted compiler failed to compile the sample.' }
                     if ($output -match 'CS8032|CS8033|CS8034|CS9057|AD0001') { throw 'The .NET Framework-hosted compiler could not load or run the analyzer.' }
                     if ($output -notmatch 'warning SQR0025') { throw 'The analyzer loaded but did not report the expected SQR0025.' }
+                    if ($output -notmatch 'warning SQR0009') { throw 'The analyzer did not report the expected SQR0009 for conditional access.' }
 
     ci-success:
         name: CI success
