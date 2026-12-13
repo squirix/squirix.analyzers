@@ -2,14 +2,14 @@
 
     <!-- The analyzer and the code fix assemblies ship in one package and carry its version. -->
     <PropertyGroup>
-        <Version>0.1.18</Version>
+        <Version>0.1.19</Version>
     </PropertyGroup>
 
     <!-- The src projects check their own source with the last published version of the package; bump the version after each release.
          A project cannot reference a package of its own id (NU1108), so the package is only downloaded and its assembly is handed to the
          compiler. -->
     <PropertyGroup>
-        <OwnRulesPackageVersion>0.1.17</OwnRulesPackageVersion>
+        <OwnRulesPackageVersion>0.1.18</OwnRulesPackageVersion>
     </PropertyGroup>
 
     <ItemGroup>
