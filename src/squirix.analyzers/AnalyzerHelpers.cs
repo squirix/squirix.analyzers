@@ -11,6 +11,23 @@ namespace Squirix.Analyzers;
 /// </summary>
 internal static class AnalyzerHelpers
 {
+    internal static bool HasThrowHelper(INamedTypeSymbol type, string name, SpecialType argumentType)
+    {
+        foreach (var member in type.GetMembers(name))
+        {
+            if (member is IMethodSymbol
+                {
+                    DeclaredAccessibility: Accessibility.Public, IsStatic: true, IsGenericMethod: false, ReturnsVoid: true,
+                    Parameters.Length: 2,
+                } method
+                && method.Parameters[0].RefKind == RefKind.None && method.Parameters[0].Type.SpecialType == argumentType
+                && method.Parameters[1] is { RefKind: RefKind.None, IsOptional: true, Type.SpecialType: SpecialType.System_String })
+                return true;
+        }
+
+        return false;
+    }
+
     internal static Location? GetBestLocation(ISymbol symbol)
     {
         foreach (var location in symbol.Locations)

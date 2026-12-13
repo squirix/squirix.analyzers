@@ -50,6 +50,12 @@ internal static class AnalyzerRunner
         return RunAsync(analyzer, source, null, References.Value.Add(MetadataReference.CreateFromImage(image.ToArray())), true, cancellationToken);
     }
 
+    public static Task<ImmutableArray<Diagnostic>> RunOnNetStandard20Async(DiagnosticAnalyzer analyzer, string source, CancellationToken cancellationToken)
+    {
+        var reference = MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "references", "netstandard2.0", "netstandard.dll"));
+        return RunAsync(analyzer, source, null, [reference], true, cancellationToken);
+    }
+
     private static Task<ImmutableArray<Diagnostic>> RunAsync(DiagnosticAnalyzer analyzer, string source, ImmutableDictionary<string, string>? analyzerOptions,
         ImmutableArray<MetadataReference> references, bool requireCompilableSource, CancellationToken cancellationToken) =>
         RunAsync(analyzer, [source], analyzerOptions, references, requireCompilableSource, cancellationToken);

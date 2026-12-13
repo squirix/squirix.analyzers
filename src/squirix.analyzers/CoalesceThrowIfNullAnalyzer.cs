@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Squirix.Analyzers;
 
@@ -21,7 +22,7 @@ public sealed class CoalesceThrowIfNullAnalyzer : DiagnosticAnalyzer
 
     private static readonly LocalizableString Description = "Null-coalescing expressions that throw ArgumentNullException read more clearly as " +
                                                             "ArgumentNullException.ThrowIfNull. The helper keeps the throwing path out of the caller, which keeps the " +
-                                                            "caller small and inlineable. Assign first, then validate: 'ThrowIfNull(value); field = value;'.";
+                                                            "caller small and inlineable. Validate before assigning with 'ThrowIfNull(value)'.";
 
     private static readonly LocalizableString MessageFormat = "Use 'ArgumentNullException.ThrowIfNull' instead of '?? throw'";
 
@@ -62,10 +63,13 @@ public sealed class CoalesceThrowIfNullAnalyzer : DiagnosticAnalyzer
         if (containingType?.Name != "ArgumentNullException" || containingType.ContainingNamespace?.ToDisplayString() != "System")
             return;
 
+        if (!AnalyzerHelpers.HasThrowHelper(containingType, "ThrowIfNull", SpecialType.System_Object))
+            return;
+
         if (!IsPlainParameterGuard(context, coalesce, creation))
             return;
 
-        if (!IsHoistableValue(coalesce))
+        if (!IsHoistableValue(context, coalesce))
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(Rule, coalesce.OperatorToken.GetLocation()));
@@ -80,7 +84,13 @@ public sealed class CoalesceThrowIfNullAnalyzer : DiagnosticAnalyzer
         if (coalesce.Left is not IdentifierNameSyntax identifier)
             return false;
 
-        if (context.SemanticModel.GetSymbolInfo(identifier, context.CancellationToken).Symbol is not IParameterSymbol)
+        if (context.SemanticModel.GetSymbolInfo(identifier, context.CancellationToken).Symbol is not IParameterSymbol parameter)
+            return false;
+
+        // A coalesce can unwrap Nullable<T>. Splitting it into two statements would keep the nullable type.
+        var objectType = context.Compilation.GetSpecialType(SpecialType.System_Object);
+        if (parameter.Type.IsValueType || parameter.Type.TypeKind == TypeKind.Dynamic
+            || !context.SemanticModel.ClassifyConversion(identifier, objectType).IsImplicit)
             return false;
 
         var arguments = creation.ArgumentList?.Arguments;
@@ -99,7 +109,7 @@ public sealed class CoalesceThrowIfNullAnalyzer : DiagnosticAnalyzer
     /// True when the coalesce is the whole value of a simple assignment statement or local declaration inside a
     /// block, so the guard can move to a preceding statement.
     /// </summary>
-    private static bool IsHoistableValue(BinaryExpressionSyntax coalesce)
+    private static bool IsHoistableValue(in SyntaxNodeAnalysisContext context, BinaryExpressionSyntax coalesce)
     {
         SyntaxNode value = coalesce;
         while (value.Parent is ParenthesizedExpressionSyntax parenthesized)
@@ -107,9 +117,18 @@ public sealed class CoalesceThrowIfNullAnalyzer : DiagnosticAnalyzer
 
         return value.Parent switch
         {
-            AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && assignment.Right == value => assignment.Parent is ExpressionStatementSyntax { Parent: BlockSyntax },
-            EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: LocalDeclarationStatementSyntax { Parent: BlockSyntax } } } } => true,
+            AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && assignment.Right == value =>
+                assignment.Parent is ExpressionStatementSyntax { Parent: BlockSyntax } && IsSimpleTarget(context, assignment.Left),
+            EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Variables.Count: 1 } declaration } } =>
+                declaration.Parent is LocalDeclarationStatementSyntax { Parent: BlockSyntax },
             _ => false,
         };
+    }
+
+    private static bool IsSimpleTarget(in SyntaxNodeAnalysisContext context, ExpressionSyntax target)
+    {
+        return context.SemanticModel.GetOperation(target, context.CancellationToken) is
+            ILocalReferenceOperation or IParameterReferenceOperation or
+            IFieldReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } };
     }
 }
