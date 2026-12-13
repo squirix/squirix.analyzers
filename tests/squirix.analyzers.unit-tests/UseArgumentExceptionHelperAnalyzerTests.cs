@@ -9,6 +9,28 @@ namespace Squirix.Analyzers.UnitTests;
 
 public sealed class UseArgumentExceptionHelperAnalyzerTests
 {
+    [Test]
+    public async Task AllowsManualGuardsOnNetStandard20(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              class C
+                              {
+                                  void M(string first, string second)
+                                  {
+                                      if (string.IsNullOrEmpty(first))
+                                          throw new System.ArgumentException("Missing.", nameof(first));
+
+                                      if (string.IsNullOrWhiteSpace(second))
+                                          throw new System.ArgumentException("Missing.", nameof(second));
+                                  }
+                              }
+                              """;
+
+        var diagnostics = await AnalyzerRunner.RunOnNetStandard20Async(new UseArgumentExceptionThrowHelperAnalyzer(), source, cancellationToken);
+
+        _ = await Assert.That(diagnostics).IsEmpty();
+    }
+
     private const string RuleId = "SQR0021";
 
     [Test]
