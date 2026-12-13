@@ -1,11 +1,13 @@
 namespace Squirix.Analyzers.FrameworkCompiler;
 
 /// <summary>
-/// Breaks SQR0025 on purpose. The "Framework compiler" CI job compiles this file with the compiler that runs on .NET Framework and
-/// expects that diagnostic as proof that the analyzer was loaded. The file belongs to no project.
+/// Triggers SQR0025 and SQR0009 in the "Framework compiler" CI job. The file belongs to no project.
 /// </summary>
 public static class Sample
 {
     /// <summary>Returns a number although the name promises a Boolean result.</summary>
     public static int TryGet() => 0;
+
+    /// <summary>Exercises overload binding for a named argument in a conditional call.</summary>
+    public static int? ConditionalCall(string receiver) => receiver?.Substring(startIndex: 1).Length;
 }

@@ -129,7 +129,7 @@ public sealed class PreferEqualityOperatorAnalyzerTests
     }
 
     [Test]
-    public async Task FlagsIsNotNullPatternOnRecord(CancellationToken cancellationToken)
+    public async Task AllowsIsNotNullPatternOnRecord(CancellationToken cancellationToken)
     {
         const string source = """
                               record R(string Value);
@@ -146,8 +146,7 @@ public sealed class PreferEqualityOperatorAnalyzerTests
 
         var diagnostics = await AnalyzerRunner.RunAsync(new PreferEqualityOperatorAnalyzer(), source, cancellationToken);
 
-        var diagnostic = await Assert.That(diagnostics).HasSingleItem();
-        _ = await Assert.That(diagnostic.Id).IsEqualTo(NullCheckRuleId);
+        _ = await Assert.That(diagnostics).IsEmpty();
     }
 
     [Test]
@@ -213,7 +212,7 @@ public sealed class PreferEqualityOperatorAnalyzerTests
     }
 
     [Test]
-    public async Task FlagsIsNullPatternOnRecord(CancellationToken cancellationToken)
+    public async Task AllowsIsNullPatternOnRecord(CancellationToken cancellationToken)
     {
         const string source = """
                               record R(string Value);
@@ -230,8 +229,7 @@ public sealed class PreferEqualityOperatorAnalyzerTests
 
         var diagnostics = await AnalyzerRunner.RunAsync(new PreferEqualityOperatorAnalyzer(), source, cancellationToken);
 
-        var diagnostic = await Assert.That(diagnostics).HasSingleItem();
-        _ = await Assert.That(diagnostic.Id).IsEqualTo(NullCheckRuleId);
+        _ = await Assert.That(diagnostics).IsEmpty();
     }
 
     [Test]
@@ -782,7 +780,7 @@ public sealed class PreferEqualityOperatorAnalyzerTests
     }
 
     [Test]
-    public async Task FlagsNullCheckOnNullableOperatorStruct(CancellationToken cancellationToken)
+    public async Task AllowsNullableWithLiftedOperator(CancellationToken cancellationToken)
     {
         const string source = """
                               using System.Numerics;
@@ -798,8 +796,7 @@ public sealed class PreferEqualityOperatorAnalyzerTests
 
         var diagnostics = await AnalyzerRunner.RunAsync(new PreferEqualityOperatorAnalyzer(), source, cancellationToken);
 
-        var diagnostic = await Assert.That(diagnostics).HasSingleItem();
-        _ = await Assert.That(diagnostic.Id).IsEqualTo(NullCheckRuleId);
+        _ = await Assert.That(diagnostics).IsEmpty();
     }
 
     /// <summary>Here 'value == null' binds to the operator that takes a string, even without a class constraint.</summary>
