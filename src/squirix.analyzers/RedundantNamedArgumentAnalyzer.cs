@@ -159,8 +159,6 @@ public sealed class RedundantNamedArgumentAnalyzer : DiagnosticAnalyzer
             rewrittenCall = SyntaxFactory.ObjectCreationExpression(typeSyntax).WithArgumentList(rewrittenList);
         }
 
-        var speculative = context.SemanticModel.GetSpeculativeSymbolInfo(context.Node.SpanStart, rewrittenCall, SpeculativeBindingOption.BindAsExpression);
-
-        return speculative.Symbol is IMethodSymbol speculativeMethod && SymbolEqualityComparer.Default.Equals(speculativeMethod.OriginalDefinition, method.OriginalDefinition);
+        return ArgumentCallBinding.RemainsBoundToMethod(context.SemanticModel, context.Node, rewrittenCall, method);
     }
 }

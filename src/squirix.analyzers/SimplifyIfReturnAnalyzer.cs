@@ -18,7 +18,8 @@ namespace Squirix.Analyzers;
 /// Only value-returning <c language="csharp">return</c> statements and <c language="csharp">throw</c> statements
 /// with an explicit expression are considered, at least one side must be a <c language="csharp">return</c>,
 /// <c language="csharp">ref</c> returns are never flagged, and two returns are flagged only when both expressions have
-/// the same natural type (or one is <c language="csharp">null</c> and the other a reference or nullable type),
+/// the same natural type (or one is <c language="csharp">null</c> and the other a reference or nullable type,
+/// without a user-defined return conversion),
 /// so the rewrite never changes behavior.
 /// This rule backports the newer <c>IDE0046</c> detections for SDK 10-era compilers, which stay silent on
 /// several of these shapes (for example an <c language="csharp">if</c> return followed by a ternary return or
@@ -108,7 +109,11 @@ public sealed class SimplifyIfReturnAnalyzer : DiagnosticAnalyzer
                             && secondType is { TypeKind: not TypeKind.Error }
                             && SymbolEqualityComparer.Default.Equals(firstType, secondType);
 
-        return firstIsNull || secondIsNull ? typedSide != null && IsNullable(typedSide) : sameKnownType;
+        // The conditional gives null the type of the other branch before the return conversion.
+        return firstIsNull || secondIsNull
+            ? typedSide != null && IsNullable(typedSide) && !model.GetConversion(first, cancellationToken).IsUserDefined
+                && !model.GetConversion(second, cancellationToken).IsUserDefined
+            : sameKnownType;
     }
 
     private static bool IsTargetTyped(ExpressionSyntax expression)

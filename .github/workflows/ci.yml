@@ -23,7 +23,7 @@ jobs:
                     persist-credentials: false
 
             -   name: Setup .NET
-                uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
                 with:
                     global-json-file: global.json
 
@@ -63,7 +63,7 @@ jobs:
                     persist-credentials: false
 
             -   name: Setup .NET
-                uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
                 with:
                     global-json-file: global.json
 
@@ -84,7 +84,7 @@ jobs:
                     persist-credentials: false
 
             -   name: Markdownlint
-                uses: DavidAnson/markdownlint-cli2-action@21c1be1b93ad9ed58fa840aacc3f279cde2a72ff # v24.2.0
+                uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
                 with:
                     globs: '**/*.md'
 
@@ -118,7 +118,7 @@ jobs:
                     JSON
 
             -   name: Setup .NET
-                uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
                 with:
                     global-json-file: global.json
 
@@ -154,7 +154,7 @@ jobs:
                     persist-credentials: false
 
             -   name: Setup .NET
-                uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
                 with:
                     global-json-file: global.json
 
@@ -178,10 +178,13 @@ jobs:
                     # Every assembly of the folder, as NuGet hands them to the compiler: the code fix assembly must not stop the analyzer from loading.
                     if (-not (Test-Path analyzer/analyzers/dotnet/cs/squirix.analyzers.codefixes.dll)) { throw 'The package does not carry the code fix assembly.' }
                     $analyzers = Get-ChildItem analyzer/analyzers/dotnet/cs/*.dll | ForEach-Object { "-analyzer:$($_.FullName)" }
-                    $output = & toolset/tasks/net472/csc.exe -nologo -target:library -out:artifacts/sample.dll @analyzers tests/squirix.analyzers.framework-compiler/Sample.cs 2>&1 | Out-String
+                    $samplePath = 'tests/squirix.analyzers.framework-compiler'
+                    $output = & toolset/tasks/net472/csc.exe -nologo -target:library -out:artifacts/sample.dll @analyzers "-analyzerconfig:$samplePath/Sample.globalconfig" "$samplePath/Sample.cs" 2>&1 | Out-String
                     Write-Host $output
+                    if ($LASTEXITCODE -ne 0) { throw 'The .NET Framework-hosted compiler failed to compile the sample.' }
                     if ($output -match 'CS8032|CS8033|CS8034|CS9057|AD0001') { throw 'The .NET Framework-hosted compiler could not load or run the analyzer.' }
                     if ($output -notmatch 'warning SQR0025') { throw 'The analyzer loaded but did not report the expected SQR0025.' }
+                    if ($output -notmatch 'warning SQR0009') { throw 'The analyzer did not report the expected SQR0009 for conditional access.' }
 
     ci-success:
         name: CI success

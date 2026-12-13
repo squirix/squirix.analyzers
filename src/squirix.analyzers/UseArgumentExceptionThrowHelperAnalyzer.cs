@@ -57,13 +57,13 @@ public sealed class UseArgumentExceptionThrowHelperAnalyzer : DiagnosticAnalyzer
         if (helperName == null)
             return;
 
-        if (!ThrowsPlainArgumentException(context, ifStatement.Statement, ifStatement.Condition, out var explicitName))
+        if (!ThrowsPlainArgumentException(context, ifStatement.Statement, ifStatement.Condition, helperName, out var explicitName))
             return;
 
         // The helper names the parameter after the text of its argument. Where the guard throws another name, as with
         // 'options.Name' and nameof(options.Name), the name has to be passed to keep it.
         var advice = explicitName == null ? string.Empty : $"; pass '{explicitName.NormalizeWhitespace()}' as the second argument to keep the parameter name";
-        context.ReportDiagnostic(Diagnostic.Create(Rule, ifStatement.IfKeyword.GetLocation(), helperName, advice));
+        context.ReportDiagnostic(Diagnostic.Create(Rule, ifStatement.IfKeyword.GetLocation(), $"ArgumentException.{helperName}", advice));
     }
 
     private static string? GetParamNameValue(ExpressionSyntax expression)
@@ -100,14 +100,15 @@ public sealed class UseArgumentExceptionThrowHelperAnalyzer : DiagnosticAnalyzer
             && method.ContainingType?.SpecialType == SpecialType.System_String
             ? method.Name switch
             {
-                "IsNullOrWhiteSpace" => "ArgumentException.ThrowIfNullOrWhiteSpace",
-                "IsNullOrEmpty" => "ArgumentException.ThrowIfNullOrEmpty",
+                "IsNullOrWhiteSpace" => "ThrowIfNullOrWhiteSpace",
+                "IsNullOrEmpty" => "ThrowIfNullOrEmpty",
                 _ => null,
             }
             : null;
     }
 
-    private static bool ThrowsPlainArgumentException(in SyntaxNodeAnalysisContext context, StatementSyntax statement, ExpressionSyntax condition, out ExpressionSyntax? explicitName)
+    private static bool ThrowsPlainArgumentException(in SyntaxNodeAnalysisContext context, StatementSyntax statement, ExpressionSyntax condition, string helperName,
+        out ExpressionSyntax? explicitName)
     {
         explicitName = null;
         ThrowStatementSyntax? throwStatement;
@@ -140,6 +141,9 @@ public sealed class UseArgumentExceptionThrowHelperAnalyzer : DiagnosticAnalyzer
 
         var containingType = constructor.ContainingType;
         if (containingType?.Name != "ArgumentException" || containingType.ContainingNamespace?.ToDisplayString() != "System")
+            return false;
+
+        if (!AnalyzerHelpers.HasThrowHelper(containingType, helperName, SpecialType.System_String))
             return false;
 
         // The thrown ParamName must match the guarded variable; otherwise replacing the
