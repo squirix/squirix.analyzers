@@ -108,8 +108,10 @@ public sealed class PreferEqualityOperatorAnalyzer : DiagnosticAnalyzer
 
         return false;
 
-        static bool DeclaresEquality(ITypeSymbol type) =>
-            type.GetMembers("op_Equality").Length > 0 || type.GetMembers("op_Inequality").Length > 0;
+        static bool DeclaresEquality(ITypeSymbol type)
+        {
+            return type.GetMembers("op_Equality").Length > 0 || type.GetMembers("op_Inequality").Length > 0;
+        }
     }
 
     private static bool IsBuiltInValueEqualityType(SpecialType specialType) =>
