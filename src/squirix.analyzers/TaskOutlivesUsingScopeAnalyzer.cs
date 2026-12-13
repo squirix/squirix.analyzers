@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Squirix.Analyzers;
 
@@ -270,10 +271,63 @@ public sealed class TaskOutlivesUsingScopeAnalyzer : DiagnosticAnalyzer
             if (_tainted.Count == 0)
                 return;
 
-            foreach (var node in awaited.DescendantNodesAndSelf(static node => !IsFunctionBoundary(node)))
+            switch (ExpressionChains.Unwrap(awaited))
             {
-                if (node is IdentifierNameSyntax identifier && SemanticModel.GetSymbolInfo(identifier, CancellationToken).Symbol is { } symbol)
-                    _ = _tainted.Remove(symbol);
+                case IdentifierNameSyntax identifier:
+                    if (SemanticModel.GetSymbolInfo(identifier, CancellationToken).Symbol is { } symbol)
+                        _ = _tainted.Remove(symbol);
+                    break;
+                case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppression:
+                    ClearAwaited(suppression.Operand);
+                    break;
+                case CastExpressionSyntax cast when SemanticModel.GetOperation(cast, CancellationToken) is
+                    IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true } }:
+                    ClearAwaited(cast.Expression);
+                    break;
+                case InvocationExpressionSyntax invocation when SemanticModel.GetSymbolInfo(invocation, CancellationToken).Symbol is IMethodSymbol method
+                    && IsTasksType(method.ContainingType):
+                    if (method is { IsStatic: true, Name: "WhenAll", ContainingType.Name: "Task" })
+                    {
+                        foreach (var argument in invocation.ArgumentList.Arguments)
+                            ClearWhenAllArgument(argument.Expression);
+                    }
+                    else if (method is { IsStatic: false, Name: "ConfigureAwait" or "AsTask" or "Preserve" } && invocation.Expression is MemberAccessExpressionSyntax access)
+                    {
+                        ClearAwaited(access.Expression);
+                    }
+
+                    break;
+            }
+        }
+
+        private void ClearWhenAllArgument(ExpressionSyntax argument)
+        {
+            argument = ExpressionChains.Unwrap(argument);
+            var initializer = argument switch
+            {
+                ArrayCreationExpressionSyntax array => array.Initializer,
+                ImplicitArrayCreationExpressionSyntax array => array.Initializer,
+                _ => null,
+            };
+
+            if (initializer != null)
+            {
+                foreach (var item in initializer.Expressions)
+                    ClearAwaited(item);
+            }
+            else if (argument is CollectionExpressionSyntax collection)
+            {
+                foreach (var element in collection.Elements)
+                {
+                    if (element is ExpressionElementSyntax item)
+                        ClearAwaited(item.Expression);
+                    else if (element is SpreadElementSyntax spread)
+                        ClearWhenAllArgument(spread.Expression);
+                }
+            }
+            else
+            {
+                ClearAwaited(argument);
             }
         }
 
