@@ -12,6 +12,40 @@ public sealed class SimplifyIfReturnAnalyzerTests
     private const string RuleId = "SQR0026";
 
     [Test]
+    public async Task AllowsNullWithUserDefinedConversion(CancellationToken cancellationToken)
+    {
+        const string source = """
+                              #nullable enable
+                              class A { }
+
+                              class B
+                              {
+                                  public static implicit operator B(A? value) => new B();
+
+                                  B? NullFirst(bool condition)
+                                  {
+                                      if (condition)
+                                          return null;
+
+                                      return new A();
+                                  }
+
+                                  B? NullLast(bool condition)
+                                  {
+                                      if (condition)
+                                          return new A();
+
+                                      return null;
+                                  }
+                              }
+                              """;
+
+        var diagnostics = await AnalyzerRunner.RunAsync(new SimplifyIfReturnAnalyzer(), source, cancellationToken);
+
+        _ = await Assert.That(diagnostics).IsEmpty();
+    }
+
+    [Test]
     public async Task FlagsUnbracedIfReturnFollowedByReturn(CancellationToken cancellationToken)
     {
         const string source = """
