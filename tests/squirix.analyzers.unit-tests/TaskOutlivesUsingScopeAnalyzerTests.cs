@@ -18,6 +18,78 @@ public sealed class TaskOutlivesUsingScopeAnalyzerTests
     private const string RuleId = "SQR0030";
 
     [Test]
+    public async Task FlagsReturnAfterAwaitedWhenAny(CancellationToken cancellationToken) => await AssertFlaggedAsync("""
+        using System.IO;
+        using System.Threading.Tasks;
+
+        class C
+        {
+            async Task<Task> M(Stream destination)
+            {
+                using var stream = new MemoryStream();
+                var pending = stream.CopyToAsync(destination);
+                await Task.WhenAny(pending, Task.CompletedTask);
+                return pending;
+            }
+        }
+        """, cancellationToken);
+
+    [Test]
+    public async Task FlagsReturnAfterNestedWhenAny(CancellationToken cancellationToken) => await AssertFlaggedAsync("""
+        using System.IO;
+        using System.Threading.Tasks;
+
+        class C
+        {
+            async Task<Task> M(Stream destination)
+            {
+                using var stream = new MemoryStream();
+                var pending = stream.CopyToAsync(destination);
+                await Task.WhenAll(Task.WhenAny(pending, Task.CompletedTask), Task.CompletedTask).ConfigureAwait(false);
+                return pending;
+            }
+        }
+        """, cancellationToken);
+
+    [Test]
+    public async Task AllowsReturnAfterDirectAwait(CancellationToken cancellationToken) => await AssertCleanAsync("""
+        using System.IO;
+        using System.Threading.Tasks;
+
+        class C
+        {
+            async Task<Task> M(Stream destination)
+            {
+                using var stream = new MemoryStream();
+                var pending = stream.CopyToAsync(destination);
+                await (pending).ConfigureAwait(false);
+                return pending;
+            }
+        }
+        """, cancellationToken);
+
+    [Test]
+    public async Task AllowsReturnAfterAwaitedWhenAll(CancellationToken cancellationToken) => await AssertCleanAsync("""
+        using System.Threading;
+        using System.Threading.Tasks;
+
+        class C
+        {
+            async Task<Task> M()
+            {
+                using var cts = new CancellationTokenSource();
+                var expanded = Task.Delay(1, cts.Token);
+                var inArray = Task.Delay(2, cts.Token);
+                var inCollection = Task.Delay(3, cts.Token);
+                await Task.WhenAll(expanded, Task.CompletedTask);
+                await Task.WhenAll(new[] { inArray, Task.CompletedTask });
+                await Task.WhenAll([inCollection, Task.CompletedTask]);
+                return Task.WhenAll(expanded, inArray, inCollection);
+            }
+        }
+        """, cancellationToken);
+
+    [Test]
     public async Task FlagsFireAndForgetInUsingStatement(CancellationToken cancellationToken) => await AssertFlaggedAsync("""
         using System.IO;
 
